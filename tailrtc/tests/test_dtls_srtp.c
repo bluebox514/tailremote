@@ -753,6 +753,74 @@ static void test_p256_keypair_lifetime_beyond_32(void)
 }
 #endif
 
+static void test_srtp_multi_packet_fresh_rx(const tailrtc_srtp_keys_t *tx_keys,
+                                             const tailrtc_srtp_keys_t *rx_keys)
+{
+    tailrtc_srtp_t *tx = tailrtc_srtp_create(tx_keys);
+    CHECK(tx != NULL);
+
+    /* Protect 4 consecutive RTP packets (seq=1..4) on one tx context; verify #2 and #4
+     * against a fresh rx context whose HMAC context has never been reused. */
+    uint8_t rtp_pkts[4][128];
+    uint8_t rtp_orig[4][128];
+    int rtp_lens[4];
+    int rtp_orig_lens[4];
+    for (int i = 0; i < 4; i++) {
+        uint8_t pl[24];
+        memset(pl, (uint8_t)(0x40 + i), sizeof(pl));
+        rtp_orig_lens[i] = build_rtp_packet(
+            rtp_orig[i], 0xAABBCCDDu, (uint16_t)(1 + i), 9000u + (uint32_t)i * 3000u,
+            0, (i == 3), pl, sizeof(pl));
+        memcpy(rtp_pkts[i], rtp_orig[i], (size_t)rtp_orig_lens[i]);
+        rtp_lens[i] = rtp_orig_lens[i];
+        CHECK(tailrtc_srtp_protect_rtp(tx, rtp_pkts[i], &rtp_lens[i], (int)sizeof(rtp_pkts[i])) == 0);
+    }
+    const int check_indices[2] = {1, 3};
+    for (int k = 0; k < 2; k++) {
+        int idx = check_indices[k];
+        tailrtc_srtp_t *fresh_rx = tailrtc_srtp_create(rx_keys);
+        CHECK(fresh_rx != NULL);
+        int len = rtp_lens[idx];
+        CHECK(tailrtc_srtp_unprotect_rtp(fresh_rx, rtp_pkts[idx], &len) == 0);
+        CHECK(len == rtp_orig_lens[idx]);
+        CHECK(memcmp(rtp_pkts[idx], rtp_orig[idx], (size_t)len) == 0);
+        tailrtc_srtp_destroy(fresh_rx);
+    }
+
+    /* Protect 4 consecutive RTCP packets on the same tx context; verify #2 and #4
+     * against fresh rx contexts. */
+    uint8_t rtcp_pkts[4][128];
+    uint8_t rtcp_orig[4][128];
+    int rtcp_lens[4];
+    int rtcp_orig_lens[4];
+    for (int i = 0; i < 4; i++) {
+        memset(rtcp_orig[i], 0, 28);
+        rtcp_orig[i][0] = 0x80u;
+        rtcp_orig[i][1] = 200u;
+        rtcp_orig[i][2] = 0u;
+        rtcp_orig[i][3] = 6u;
+        rtcp_orig[i][4] = 0xAAu; rtcp_orig[i][5] = 0xBBu;
+        rtcp_orig[i][6] = 0xCCu; rtcp_orig[i][7] = 0xDDu;
+        rtcp_orig[i][8] = (uint8_t)(0x10u + i);
+        rtcp_orig_lens[i] = 28;
+        memcpy(rtcp_pkts[i], rtcp_orig[i], 28);
+        rtcp_lens[i] = 28;
+        CHECK(tailrtc_srtp_protect_rtcp(tx, rtcp_pkts[i], &rtcp_lens[i], (int)sizeof(rtcp_pkts[i])) == 0);
+    }
+    for (int k = 0; k < 2; k++) {
+        int idx = check_indices[k];
+        tailrtc_srtp_t *fresh_rx = tailrtc_srtp_create(rx_keys);
+        CHECK(fresh_rx != NULL);
+        int len = rtcp_lens[idx];
+        CHECK(tailrtc_srtp_unprotect_rtcp(fresh_rx, rtcp_pkts[idx], &len) == 0);
+        CHECK(len == rtcp_orig_lens[idx]);
+        CHECK(memcmp(rtcp_pkts[idx], rtcp_orig[idx], (size_t)len) == 0);
+        tailrtc_srtp_destroy(fresh_rx);
+    }
+
+    tailrtc_srtp_destroy(tx);
+}
+
 int main(void)
 {
     CHECK(tailrtc_srtp_global_init() == 0);
@@ -840,6 +908,9 @@ int main(void)
 
     /* 6. RFC 3711 SRTP/SRTCP comprehensive edge cases */
     test_srtp_rfc3711_edge_cases(&server_keys, &client_keys);
+
+    /* 7. OpenSSL/mbedTLS multi-packet HMAC reuse verified by fresh receivers */
+    test_srtp_multi_packet_fresh_rx(&server_keys, &client_keys);
 
 #if !defined(TAILRTC_CRYPTO_OPENSSL)
     /* 7. P-256 keypair lifetime beyond 32 generated keypairs */
