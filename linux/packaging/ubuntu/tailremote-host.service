@@ -1,0 +1,16 @@
+[Unit]
+Description=TailRemote Native Ubuntu/GNOME Host
+Documentation=https://github.com/LewisOrton/tailremote
+After=graphical-session.target pipewire.service pulseaudio.service xdg-desktop-portal.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tailremote up
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target
