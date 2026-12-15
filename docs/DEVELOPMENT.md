@@ -35,6 +35,13 @@ cmake --build linux/build
 ctest --test-dir linux/build --output-on-failure
 ```
 
+### Ubuntu (GNOME Wayland)
+See **[docs/UBUNTU.md](UBUNTU.md)** for full Ubuntu 22.04+ setup, UFW firewall rules, systemd service installation, and architecture notes. On Ubuntu without globally installed `-dev` headers, run the unprivileged build wrapper:
+
+```sh
+./linux/scripts/build-ubuntu.sh
+```
+
 ### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
 Production macOS, Windows, and Linux builds use the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
 
