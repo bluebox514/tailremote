@@ -1,5 +1,9 @@
 #pragma once
 
+#include <stdint.h>
+
+uint32_t tr_input_dom_code_to_evdev(const char *code);
+
 /*
  * US/evdev XKB keymap (xkb_keycode = evdev_keycode + 8),
  * uploaded via memfd_create on virtual keyboard creation.

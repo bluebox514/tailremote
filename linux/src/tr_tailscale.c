@@ -255,24 +255,44 @@ bool tr_tailscale_peer_network_path(const tr_ts_status_t *st, const char *peer_i
     return false;
 }
 
+static bool is_virtual_bridge_iface(const char *name) {
+    if (!name || !name[0]) return false;
+    static const char *const k_prefixes[] = {
+        "docker", "br-", "virbr", "lxcbr", "veth", "cni", "flannel", "podman",
+    };
+    for (size_t i = 0; i < sizeof(k_prefixes) / sizeof(k_prefixes[0]); ++i) {
+        size_t plen = strlen(k_prefixes[i]);
+        if (strncmp(name, k_prefixes[i], plen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 size_t tr_tailscale_local_ipv4s(char out[][64], size_t max_out) {
     if (!out || max_out == 0) return 0;
     struct ifaddrs *ifaddr = NULL;
     if (getifaddrs(&ifaddr) != 0 || !ifaddr) return 0;
 
     size_t count = 0;
-    for (struct ifaddrs *ifa = ifaddr; ifa && count < max_out; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
-        if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
-        struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
-        char ip[64];
-        if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
-        bool dup = false;
-        for (size_t j = 0; j < count; ++j) {
-            if (strcmp(out[j], ip) == 0) { dup = true; break; }
-        }
-        if (!dup) {
-            snprintf(out[count++], 64, "%s", ip);
+    for (int pass = 0; pass < 2 && count == 0; ++pass) {
+        for (struct ifaddrs *ifa = ifaddr; ifa && count < max_out; ifa = ifa->ifa_next) {
+            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+            if ((ifa->ifa_flags & IFF_UP) == 0 || (ifa->ifa_flags & IFF_LOOPBACK) != 0) continue;
+            if (pass == 0) {
+                if ((ifa->ifa_flags & IFF_RUNNING) == 0) continue;
+                if (is_virtual_bridge_iface(ifa->ifa_name)) continue;
+            }
+            struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
+            char ip[64];
+            if (!inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) continue;
+            bool dup = false;
+            for (size_t j = 0; j < count; ++j) {
+                if (strcmp(out[j], ip) == 0) { dup = true; break; }
+            }
+            if (!dup) {
+                snprintf(out[count++], 64, "%s", ip);
+            }
         }
     }
     freeifaddrs(ifaddr);

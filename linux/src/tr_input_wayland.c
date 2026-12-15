@@ -1,4 +1,5 @@
 #include "tr_input_wayland_internal.h"
+#include "tr_portal.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
     TR_BTN_LEFT   = 0x110,
@@ -330,6 +331,12 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
         }
     }
 
+    if (!in->vptr_mgr && !in->vkbd_mgr) {
+#ifdef TAILREMOTE_HAS_PORTAL
+        in->use_portal = true;
+#endif
+    }
+
     wl_display_roundtrip(in->display);
     return in;
 }
@@ -439,14 +446,24 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     const uint32_t x = (uint32_t)(norm_x * 65535.0 + 0.5);
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
+    bool do_portal = false;
+    char disp[64] = {0};
+
     pthread_mutex_lock(&in->lock);
     sync_wayland_events_locked(in, false);
     if (in->vptr && in->display) {
         zwlr_virtual_pointer_v1_motion_absolute(in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (in->use_portal) {
+        snprintf(disp, sizeof(disp), "%s", in->target_output_name);
+        do_portal = true;
     }
     pthread_mutex_unlock(&in->lock);
+
+    if (do_portal) {
+        (void)tr_portal_notify_pointer_motion_abs(disp[0] ? disp : NULL, norm_x, norm_y);
+    }
 }
 
 void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
@@ -458,6 +475,8 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     if (code == 0) {
         return;
     }
+
+    bool do_portal = false;
 
     pthread_mutex_lock(&in->lock);
     sync_wayland_events_locked(in, false);
@@ -475,8 +494,20 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
             down ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (in->use_portal) {
+        const uint32_t bit = 1u << button_index;
+        if (down) {
+            in->held_buttons |= bit;
+        } else {
+            in->held_buttons &= ~bit;
+        }
+        do_portal = true;
     }
     pthread_mutex_unlock(&in->lock);
+
+    if (do_portal) {
+        (void)tr_portal_notify_pointer_button(code, down);
+    }
 }
 
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
@@ -495,6 +526,8 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy < -10000.0) dy = -10000.0;
     if (dy >  10000.0) dy =  10000.0;
 
+    bool do_portal = false;
+
     pthread_mutex_lock(&in->lock);
     sync_wayland_events_locked(in, false);
     if (in->vptr && in->display) {
@@ -512,14 +545,24 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
         }
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
+    } else if (in->use_portal) {
+        do_portal = true;
     }
     pthread_mutex_unlock(&in->lock);
+
+    if (do_portal) {
+        (void)tr_portal_notify_pointer_axis(dx, dy);
+    }
 }
 
 void tr_input_release_all(tr_input_t *in) {
     if (!in) {
         return;
     }
+
+    uint32_t rel_buttons = 0;
+    uint64_t rel_keys[4] = {0};
+    bool do_portal = false;
 
     pthread_mutex_lock(&in->lock);
     if (in->display) {
@@ -558,11 +601,35 @@ void tr_input_release_all(tr_input_t *in) {
             }
         }
 
+        if (in->use_portal) {
+            rel_buttons = in->held_buttons;
+            in->held_buttons = 0;
+            memcpy(rel_keys, in->pressed_keys, sizeof(rel_keys));
+            memset(in->pressed_keys, 0, sizeof(in->pressed_keys));
+            do_portal = (rel_buttons != 0 || rel_keys[0] || rel_keys[1] || rel_keys[2] || rel_keys[3]);
+        }
+
         if (need_flush) {
             wl_display_flush(in->display);
         }
     }
     pthread_mutex_unlock(&in->lock);
+
+    if (do_portal) {
+        for (uint32_t idx = 0; idx <= 4u; ++idx) {
+            if (rel_buttons & (1u << idx)) {
+                const uint32_t code = dom_button_to_evdev(idx);
+                if (code != 0) {
+                    (void)tr_portal_notify_pointer_button(code, false);
+                }
+            }
+        }
+        for (uint32_t keycode = 0; keycode < 256u; ++keycode) {
+            if (tr_input_key_bitset_get(rel_keys, keycode)) {
+                (void)tr_portal_notify_keyboard_keycode(keycode, false);
+            }
+        }
+    }
 }
 
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {

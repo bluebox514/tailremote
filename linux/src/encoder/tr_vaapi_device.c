@@ -42,7 +42,7 @@ static bool str_contains_ci(const char *haystack, const char *needle) {
     return false;
 }
 
-static bool drm_render_node_is_nvidia(int render_idx) {
+static bool drm_render_node_has_vendor(int render_idx, unsigned long want_vendor) {
     char sysfs_path[128];
     snprintf(sysfs_path, sizeof(sysfs_path),
              "/sys/class/drm/renderD%d/device/vendor", render_idx);
@@ -51,15 +51,23 @@ static bool drm_render_node_is_nvidia(int render_idx) {
         return false;
     }
     char buf[32];
-    bool is_nv = false;
+    bool match = false;
     if (fgets(buf, sizeof(buf), f)) {
         unsigned long vendor = strtoul(buf, NULL, 0);
-        if (vendor == 0x10deUL) {
-            is_nv = true;
+        if (vendor == want_vendor) {
+            match = true;
         }
     }
     fclose(f);
-    return is_nv;
+    return match;
+}
+
+static bool drm_render_node_is_nvidia(int render_idx) {
+    return drm_render_node_has_vendor(render_idx, 0x10deUL);
+}
+
+static bool drm_render_node_is_intel(int render_idx) {
+    return drm_render_node_has_vendor(render_idx, 0x8086UL);
 }
 
 void tr_vaapi_unload_libs(vaapi_libs_t *l) {
@@ -87,6 +95,7 @@ bool tr_vaapi_load_libs(vaapi_libs_t *l) {
     }
 
     l->vaGetDisplayDRM = (PFN_vaGetDisplayDRM)dlsym(l->va_drm_so, "vaGetDisplayDRM");
+    l->vaSetDriverName = (VAStatus (*)(VADisplay, char *))dlsym(l->va_so, "vaSetDriverName");
 
     l->vaInitialize             = (PFN_vaInitialize)dlsym(l->va_so, "vaInitialize");
     l->vaTerminate              = (PFN_vaTerminate)dlsym(l->va_so, "vaTerminate");
@@ -340,6 +349,40 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
         }
 
         l->vaTerminate(dpy);
+
+        /* On Intel Ubuntu 22.04, the default free iHD driver lacks encode entrypoints;
+         * retry explicitly with the i965 VA-API driver when LIBVA_DRIVER_NAME is unset. */
+        if (drm_render_node_is_intel(idx) && l->vaSetDriverName && !getenv("LIBVA_DRIVER_NAME")) {
+            VADisplay i965_dpy = l->vaGetDisplayDRM(fd);
+            if (i965_dpy) {
+                if (l->vaSetInfoCallback) {
+                    l->vaSetInfoCallback(i965_dpy, va_silent_info_cb, NULL);
+                }
+                if (l->vaSetErrorCallback) {
+                    l->vaSetErrorCallback(i965_dpy, va_error_log_cb, NULL);
+                }
+                char drv_name[] = "i965";
+                if (l->vaSetDriverName(i965_dpy, drv_name) == VA_STATUS_SUCCESS &&
+                    l->vaInitialize(i965_dpy, &major, &minor) == VA_STATUS_SUCCESS) {
+                    for (int c = 0; c < num_candidates; c++) {
+                        VAEntrypoint ep = VAEntrypointEncSlice;
+                        uint32_t rc = VA_RC_CBR;
+                        uint32_t packed = 0;
+                        if (probe_profile_entrypoint(l, i965_dpy, candidates[c], &ep, &rc, &packed)) {
+                            *out_fd      = fd;
+                            *out_dpy     = i965_dpy;
+                            *out_profile = candidates[c];
+                            *out_ep      = ep;
+                            *out_rc      = rc;
+                            *out_packed  = packed;
+                            return true;
+                        }
+                    }
+                    l->vaTerminate(i965_dpy);
+                }
+            }
+        }
+
         close(fd);
     }
 

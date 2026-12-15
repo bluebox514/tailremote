@@ -38,6 +38,32 @@ static inline int tr_capture_fit_hex_nibble(char c) {
     return -1;
 }
 
+static inline void tr_capture_fit_h264_profile(const char *profile_level_id,
+                                               uint8_t *out_profile_idc,
+                                               uint8_t *out_profile_iop) {
+    uint8_t idc = 66u;
+    uint8_t iop = 0xE0u;
+    if (profile_level_id && strlen(profile_level_id) >= 4u) {
+        int p_hi = tr_capture_fit_hex_nibble(profile_level_id[0]);
+        int p_lo = tr_capture_fit_hex_nibble(profile_level_id[1]);
+        int i_hi = tr_capture_fit_hex_nibble(profile_level_id[2]);
+        int i_lo = tr_capture_fit_hex_nibble(profile_level_id[3]);
+        if (p_hi >= 0 && p_lo >= 0 && i_hi >= 0 && i_lo >= 0) {
+            int profile_idc = (p_hi << 4) | p_lo;
+            int profile_iop = (i_hi << 4) | i_lo;
+            if (profile_idc == 0x64) {
+                idc = 100u;
+                iop = ((profile_iop & 0x0C) == 0x0C) ? 0x80u : 0u;
+            } else if (profile_idc == 0x4D && (profile_iop & 0x80) == 0) {
+                idc = 77u;
+                iop = (uint8_t)profile_iop;
+            }
+        }
+    }
+    if (out_profile_idc) *out_profile_idc = idc;
+    if (out_profile_iop) *out_profile_iop = iop;
+}
+
 static inline tr_capture_limits_t tr_capture_fit_resolve_h264(const char *profile_level_id) {
     static const struct {
         int level_idc;

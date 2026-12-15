@@ -73,11 +73,12 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
     tr_jb_kv_uint(&jb, "connections", active_count);
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
+    bool supports_headless = tr_capture_supports_headless();
     tr_jb_kv_bool(&jb, "launchAtLogin", false);
     tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+    tr_jb_kv_bool(&jb, "displayModes", supports_headless);
+    tr_jb_kv_bool(&jb, "virtualDisplays", supports_headless);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", supports_headless);
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {

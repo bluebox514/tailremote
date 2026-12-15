@@ -79,6 +79,8 @@ struct tr_input {
     struct wl_surface *idle_surface;
     struct zwp_idle_inhibitor_v1 *idle_inhibitor;
 
+    bool use_portal;
+
     uint32_t held_buttons;      /* bitmask by DOM button_index (0..4) */
     uint64_t pressed_keys[4];   /* bitset for Linux evdev keycodes 0..255 */
     uint32_t mods_depressed;

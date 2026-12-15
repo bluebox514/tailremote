@@ -79,6 +79,27 @@ int main(void) {
     tr_capture_fit_size(2940u, 1912u, 30, &h264_50, 0u, 0u, &w, &h);
     CHECK(w >= 2700u && h >= 1750u && within_budget(w, h, 30, &h264_50));
 
+    /* H.264 profile/IOP negotiation parsing */
+    {
+        uint8_t idc = 0, iop = 0;
+        tr_capture_fit_h264_profile("42e01f", &idc, &iop);
+        CHECK(idc == 66u);
+        tr_capture_fit_h264_profile("42001f", &idc, &iop);
+        CHECK(idc == 66u);
+        tr_capture_fit_h264_profile("4d0032", &idc, &iop);
+        CHECK(idc == 77u);
+        tr_capture_fit_h264_profile("4d8032", &idc, &iop);
+        CHECK(idc == 66u);
+        tr_capture_fit_h264_profile("640032", &idc, &iop);
+        CHECK(idc == 100u && iop == 0u);
+        tr_capture_fit_h264_profile("640c32", &idc, &iop);
+        CHECK(idc == 100u && iop == 0x80u);
+        tr_capture_fit_h264_profile("", &idc, &iop);
+        CHECK(idc == 66u);
+        tr_capture_fit_h264_profile(NULL, &idc, &iop);
+        CHECK(idc == 66u);
+    }
+
     printf("test_capture_fit (linux): %d checks passed\n", g_checks);
     return 0;
 }

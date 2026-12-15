@@ -427,16 +427,36 @@ int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
     }
-    tr_capture_wake_dpms();
+
+    if (tr_capture_has_wlr_screencopy()) {
+        cap->use_pipewire = false;
+        cap->cursor_embedded = false;
+        tr_capture_wake_dpms();
+        atomic_store(&cap->stop_req, false);
+        atomic_store(&cap->active, true);
+        if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        cap->started = true;
+        tr_capture_sync_cursor_hide(cap);
+        return 0;
+    }
+
+#if defined(TAILREMOTE_HAS_PIPEWIRE) && defined(TAILREMOTE_HAS_PORTAL)
+    cap->use_pipewire = true;
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
-    if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
+    if (tr_capture_pipewire_start(cap) != 0) {
+        cap->use_pipewire = false;
         atomic_store(&cap->active, false);
         return -1;
     }
     cap->started = true;
-    tr_capture_sync_cursor_hide(cap);
     return 0;
+#else
+    return -1;
+#endif
 }
 
 void tr_capture_stop(tr_capture_t *cap) {
@@ -445,6 +465,14 @@ void tr_capture_stop(tr_capture_t *cap) {
     }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
+    if (cap->use_pipewire) {
+#if defined(TAILREMOTE_HAS_PIPEWIRE) && defined(TAILREMOTE_HAS_PORTAL)
+        tr_capture_pipewire_stop(cap);
+#endif
+        cap->use_pipewire = false;
+        cap->started = false;
+        return;
+    }
     wake_capture_thread(cap);
     pthread_join(cap->thread, NULL);
     cap->started = false;
@@ -456,6 +484,9 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
+    if (cap->use_pipewire) {
+        return;
+    }
     tr_capture_sync_cursor_hide(cap);
     if (changed) {
         atomic_store(&cap->cursor_dirty, true);
@@ -468,8 +499,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
         return;
     }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
-        atomic_store(&cap->cursor_dirty, true);
-        wake_capture_thread(cap);
+        if (!cap->use_pipewire) {
+            atomic_store(&cap->cursor_dirty, true);
+            wake_capture_thread(cap);
+        }
     }
 }
 
@@ -477,8 +510,18 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->use_pipewire) {
+#if defined(TAILREMOTE_HAS_PIPEWIRE) && defined(TAILREMOTE_HAS_PORTAL)
+        tr_capture_pipewire_request_settle(cap);
+#endif
+        return;
+    }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
+}
+
+bool tr_capture_is_cursor_embedded(const tr_capture_t *cap) {
+    return cap ? cap->cursor_embedded : false;
 }
 
 void tr_capture_destroy(tr_capture_t *cap) {

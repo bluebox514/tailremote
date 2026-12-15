@@ -46,6 +46,9 @@ typedef struct tr_session {
     bool show_cursor;
     bool audio_enabled;
     tr_codec_t codec;
+    uint8_t h264_profile_idc;
+    uint8_t h264_profile_iop;
+    char negotiated_profile[16];
     tr_capture_limits_t capture_limits;
     uint32_t max_capture_width;
     uint32_t max_capture_height;

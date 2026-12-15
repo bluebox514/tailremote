@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_portal.h"
 #include "tr_settings.h"
 
 #include <dirent.h>
@@ -486,6 +487,13 @@ int tr_host_start(tr_host_t *host) {
     char note[384];
     snprintf(note, sizeof(note), "Listening at %s", host->url);
     tr_omarchy_notify("TailRemote ready", note);
+
+    if (!tr_capture_supports_headless()) {
+        const char *wl = getenv("WAYLAND_DISPLAY");
+        if (wl && wl[0] != '\0') {
+            tr_portal_warmup_async();
+        }
+    }
     return 0;
 }
 
@@ -540,6 +548,7 @@ void tr_host_stop(tr_host_t *host) {
         tr_capture_remove_headless(host->headless_name);
         host->headless_name[0] = '\0';
     }
+    tr_portal_shutdown();
 }
 
 void tr_host_destroy(tr_host_t *host) {

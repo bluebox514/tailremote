@@ -702,3 +702,37 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     }
     return true;
 }
+
+static void probe_registry_global(void *data, struct wl_registry *reg,
+                                  uint32_t name, const char *iface, uint32_t version) {
+    (void)reg; (void)name; (void)version;
+    bool *has = (bool *)data;
+    if (iface && strcmp(iface, zwlr_screencopy_manager_v1_interface.name) == 0) {
+        *has = true;
+    }
+}
+
+static void probe_registry_remove(void *data, struct wl_registry *reg, uint32_t name) {
+    (void)data; (void)reg; (void)name;
+}
+
+static const struct wl_registry_listener k_probe_reg_listener = {
+    .global        = probe_registry_global,
+    .global_remove = probe_registry_remove,
+};
+
+bool tr_capture_has_wlr_screencopy(void) {
+    struct wl_display *dpy = wl_display_connect(NULL);
+    if (!dpy) {
+        return false;
+    }
+    bool has = false;
+    struct wl_registry *reg = wl_display_get_registry(dpy);
+    if (reg) {
+        wl_registry_add_listener(reg, &k_probe_reg_listener, &has);
+        wl_display_roundtrip(dpy);
+        wl_registry_destroy(reg);
+    }
+    wl_display_disconnect(dpy);
+    return has;
+}

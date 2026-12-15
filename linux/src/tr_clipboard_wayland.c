@@ -125,6 +125,35 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     *data_out = NULL;
     *len_out = 0;
 
+    if (!tr_proc_find_in_path("wl-paste")) {
+        const char *x11_dpy = getenv("DISPLAY");
+        if (!x11_dpy || !x11_dpy[0]) {
+            return -1;
+        }
+        int rc = -1;
+        char chosen[128] = "text/plain;charset=utf-8";
+        if (tr_proc_find_in_path("xclip")) {
+            if (mime_out && mime_cap > 0 && mime_out[0] != '\0') {
+                const char *argv[] = { "xclip", "-o", "-selection", "clipboard", "-t", mime_out, NULL };
+                rc = run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
+                if (rc == 0) {
+                    snprintf(chosen, sizeof(chosen), "%s", mime_out);
+                }
+            }
+            if (rc != 0) {
+                const char *argv[] = { "xclip", "-o", "-selection", "clipboard", NULL };
+                rc = run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
+            }
+        } else if (tr_proc_find_in_path("xsel")) {
+            const char *argv[] = { "xsel", "--clipboard", "--output", NULL };
+            rc = run_capture_stdout(argv, TR_CLIP_TIMEOUT_MS, TR_CLIP_MAX_BYTES, data_out, len_out);
+        }
+        if (rc == 0 && mime_out && mime_cap > 0) {
+            snprintf(mime_out, mime_cap, "%s", chosen);
+        }
+        return rc;
+    }
+
     /* Probe advertised MIME types first */
     const char *list_argv[] = { "wl-paste", "--list-types", NULL };
     uint8_t *types_buf = NULL;
@@ -204,6 +233,21 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         snprintf(mime_buf, sizeof(mime_buf), "%s", "text/plain;charset=utf-8");
     }
 
+    enum { CLIP_WL = 0, CLIP_XCLIP = 1, CLIP_XSEL = 2 } tool = CLIP_WL;
+    if (!tr_proc_find_in_path("wl-copy")) {
+        const char *x11_dpy = getenv("DISPLAY");
+        if (!x11_dpy || !x11_dpy[0]) {
+            return -1;
+        }
+        if (tr_proc_find_in_path("xclip")) {
+            tool = CLIP_XCLIP;
+        } else if (tr_proc_find_in_path("xsel")) {
+            tool = CLIP_XSEL;
+        } else {
+            return -1;
+        }
+    }
+
     int pipefd[2];
     if (pipe(pipefd) != 0) {
         return -1;
@@ -233,8 +277,16 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         close(pipefd[1]);
         tr_proc_close_fds_from(3);
 
-        char *argv[] = { "wl-copy", "--type", mime_buf, NULL };
-        execvp(argv[0], argv);
+        if (tool == CLIP_WL) {
+            char *argv[] = { "wl-copy", "--type", mime_buf, NULL };
+            execvp(argv[0], argv);
+        } else if (tool == CLIP_XCLIP) {
+            char *argv[] = { "xclip", "-i", "-selection", "clipboard", "-t", mime_buf, NULL };
+            execvp(argv[0], argv);
+        } else {
+            char *argv[] = { "xsel", "--clipboard", "--input", NULL };
+            execvp(argv[0], argv);
+        }
         _exit(127);
     }
 

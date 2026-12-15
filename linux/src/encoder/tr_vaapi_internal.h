@@ -24,6 +24,7 @@ typedef struct {
     void *va_drm_so;
 
     PFN_vaGetDisplayDRM          vaGetDisplayDRM;
+    VAStatus                   (*vaSetDriverName)(VADisplay dpy, char *driver_name);
     PFN_vaInitialize             vaInitialize;
     PFN_vaTerminate              vaTerminate;
     PFN_vaErrorStr               vaErrorStr;

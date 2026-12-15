@@ -387,6 +387,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     tailrtc_stats_t rstats;
     tailrtc_get_stats(s->rtc, &rstats);
     s->codec = (rstats.negotiated_codec == TAILRTC_CODEC_H265) ? TR_CODEC_HEVC : TR_CODEC_H264;
+    snprintf(s->negotiated_profile, sizeof(s->negotiated_profile), "%s",
+             rstats.negotiated_profile_level_id);
+    tr_capture_fit_h264_profile(rstats.negotiated_profile_level_id,
+                                &s->h264_profile_idc, &s->h264_profile_iop);
     s->capture_limits = (s->codec == TR_CODEC_HEVC)
         ? tr_capture_fit_resolve_hevc(rstats.negotiated_fmtp, hevc_level)
         : tr_capture_fit_resolve_h264(rstats.negotiated_profile_level_id);
@@ -467,6 +471,16 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         }
         return;
     }
+
+    fprintf(stderr,
+            "[session %s] offer from %s: codec=%s profile=%s(idc=%u,iop=0x%02x) fps=%d audio=%d ips=%zu(%s)\n",
+            sid_copy, owner,
+            s->codec == TR_CODEC_HEVC ? "H265" : "H264",
+            s->negotiated_profile[0] ? s->negotiated_profile : "-",
+            (unsigned)s->h264_profile_idc, (unsigned)s->h264_profile_iop,
+            s->fps, (want_audio && rstats.audio_enabled) ? 1 : 0,
+            ip_count, host_ips[0]);
+    fflush(stderr);
 
     tr_jb_t jb;
     tr_jb_init(&jb, strlen(answer_sdp) + 128);

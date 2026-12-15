@@ -17,6 +17,7 @@ pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(GIO QUIET IMPORTED_TARGET gio-unix-2.0)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -111,6 +112,7 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_formats.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -121,6 +123,8 @@ set(TR_LINUX_SOURCES
   src/encoder/tr_encoder.c
   src/tr_input_wayland.c
   src/tr_input_keyboard.c
+  src/tr_input_keymap.c
+  src/tr_portal_helpers.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c
@@ -143,6 +147,13 @@ set(TR_LINUX_SOURCES
   ${TR_WL_GENERATED_SRCS}
   ${TR_WL_GENERATED_HDRS}
 )
+
+if(GIO_FOUND)
+  list(APPEND TR_LINUX_SOURCES src/tr_portal_gnome.c)
+  if(PIPEWIRE_FOUND)
+    list(APPEND TR_LINUX_SOURCES src/capture/tr_capture_pipewire.c)
+  endif()
+endif()
 
 add_executable(tailremote ${TR_LINUX_SOURCES})
 target_include_directories(tailremote PRIVATE
@@ -183,6 +194,10 @@ target_link_libraries(tailremote PRIVATE
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+endif()
+if(GIO_FOUND)
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PORTAL=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::GIO)
 endif()
 
 include(CTest)
@@ -266,6 +281,25 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  add_executable(test_ubuntu_compat
+    tests/test_ubuntu_compat.c
+    src/tr_portal_helpers.c
+    src/tr_input_keymap.c
+    src/capture/tr_capture_formats.c
+  )
+  target_include_directories(test_ubuntu_compat PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  )
+  target_compile_definitions(test_ubuntu_compat PRIVATE _GNU_SOURCE)
+  target_compile_options(test_ubuntu_compat PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(test_ubuntu_compat PRIVATE m)
+  if(PIPEWIRE_FOUND)
+    target_compile_definitions(test_ubuntu_compat PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+    target_link_libraries(test_ubuntu_compat PRIVATE PkgConfig::PIPEWIRE)
+  endif()
+  add_test(NAME test_ubuntu_compat COMMAND test_ubuntu_compat)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

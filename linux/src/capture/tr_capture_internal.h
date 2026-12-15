@@ -142,6 +142,10 @@ struct tr_capture {
     uint32_t frame_flags;
     bool     frame_done;
     bool     frame_failed;
+
+    bool     use_pipewire;
+    bool     cursor_embedded;
+    void    *pw_state;
 };
 
 static inline bool is_headless_display_id(const char *display_id) {
@@ -152,7 +156,13 @@ void tr_capture_wake_dpms(void);
 void tr_capture_sync_cursor_hide(tr_capture_t *cap);
 void tr_capture_release_cursor_hide(tr_capture_t *cap);
 
+bool tr_capture_has_wlr_screencopy(void);
 bool tr_capture_open_wayland(tr_capture_t *cap);
 void tr_capture_close_wayland(tr_capture_t *cap);
 void tr_capture_start_frame(tr_capture_t *cap);
 void tr_capture_release_dmabufs(tr_capture_t *cap);
+
+int  tr_capture_pipewire_start(tr_capture_t *cap);
+void tr_capture_pipewire_stop(tr_capture_t *cap);
+void tr_capture_pipewire_request_settle(tr_capture_t *cap);
+uint32_t tr_capture_spa_to_drm_format(uint32_t spa_video_format);

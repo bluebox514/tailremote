@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "tr_portal.h"
 #include "tr_tailscale.h"
 
 #include <arpa/inet.h>
@@ -82,6 +83,7 @@ static void print_help(void) {
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
+        "  --no-portal-prompt          Defer XDG Desktop Portal consent prompt until first viewer\n"
         "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
         TAILREMOTE_VERSION);
 }
@@ -276,8 +278,13 @@ static void print_local_diagnostics(void) {
 
     const char *pw_state = probe_pipewire_state();
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
-    printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
-           pw_state, has_wl_clip ? "ok" : "missing");
+    bool has_x11_clip = has_executable_in_path("xclip") || has_executable_in_path("xsel");
+    const char *clip_state = has_wl_clip ? "wl-clipboard"
+                           : (has_x11_clip ? "xclip/xsel" : "missing");
+    const char *portal_state = tr_portal_is_available() ? "ok" : "unavailable";
+    bool has_pulse = has_executable_in_path("pactl");
+    printf("Subsystems: portal=%s, pipewire=%s, pulse=%s, clipboard=%s\n",
+           portal_state, pw_state, has_pulse ? "ok" : "unavailable", clip_state);
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -351,6 +358,11 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     }
     if (detect_hyprland()) {
         return "linux/hyprland";
+    }
+    const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+    const char *wl = getenv("WAYLAND_DISPLAY");
+    if (desktop && str_contains_ci(desktop, "gnome") && wl && wl[0] != '\0') {
+        return "linux/gnome-wayland";
     }
     return "linux/wayland";
 }
@@ -566,6 +578,8 @@ static int cmd_up(int argc, char **argv) {
             cfg.direct_token = argv[++i];
         } else if (strcmp(argv[i], "--no-serve") == 0) {
             cfg.no_serve = true;
+        } else if (strcmp(argv[i], "--no-portal-prompt") == 0) {
+            setenv("TAILREMOTE_NO_EAGER_PORTAL", "1", 1);
         } else if (strcmp(argv[i], "--allow-local") == 0) {
             cfg.allow_local_offer = true;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {

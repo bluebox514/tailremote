@@ -75,6 +75,8 @@ void tr_capture_stop(tr_capture_t *cap);
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show);
 void tr_capture_disable_dmabuf(tr_capture_t *cap);
 void tr_capture_request_settle(tr_capture_t *cap);
+bool tr_capture_is_cursor_embedded(const tr_capture_t *cap);
+bool tr_capture_supports_headless(void);
 void tr_capture_destroy(tr_capture_t *cap);
 
 #ifdef __cplusplus

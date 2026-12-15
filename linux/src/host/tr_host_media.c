@@ -40,7 +40,12 @@ static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
     vf.is_keyframe = pkt->is_keyframe ? 1 : 0;
 
     tailrtc_send_video_frame_ex(s->rtc, &vf);
-    atomic_fetch_add(&s->frames_encoded, 1);
+    uint64_t prev_frames = atomic_fetch_add(&s->frames_encoded, 1);
+    if (prev_frames == 0) {
+        fprintf(stderr, "[session %s] first video packet sent (%zu bytes, kf=%d)\n",
+                s->id, pkt->size, pkt->is_keyframe ? 1 : 0);
+        fflush(stderr);
+    }
     s->total_encode_sec += pkt->encode_ms / 1000.0;
 }
 
@@ -69,12 +74,15 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         ecfg.height = enc_h;
         ecfg.fps = (uint32_t)cur_fps;
         ecfg.bitrate_bps = s->target_bitrate_bps > 0 ? s->target_bitrate_bps : s->max_bitrate_bps;
-        ecfg.h264_profile_idc = 100; /* High profile */
-        ecfg.h264_profile_iop = 0;
+        ecfg.h264_profile_idc = s->h264_profile_idc ? s->h264_profile_idc : 66u;
+        ecfg.h264_profile_iop = s->h264_profile_iop;
 
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
         if (!s->enc) {
             snprintf(s->last_error, sizeof(s->last_error), "Hardware encoder initialization failed");
+            fprintf(stderr, "[session %s] encoder init failed (%ux%u@%dfps)\n",
+                    s->id, (unsigned)enc_w, (unsigned)enc_h, cur_fps);
+            fflush(stderr);
             pthread_mutex_unlock(&s->media_mu);
             return;
         }
@@ -83,6 +91,11 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         s->enc_fps = cur_fps;
         const char *bname = tr_encoder_backend_name(s->enc);
         snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "hw");
+        fprintf(stderr, "[session %s] encoder=%s %ux%u@%dfps h264_idc=%u (src=%ux%u)\n",
+                s->id, s->backend, (unsigned)enc_w, (unsigned)enc_h, cur_fps,
+                (unsigned)ecfg.h264_profile_idc,
+                (unsigned)frame->width, (unsigned)frame->height);
+        fflush(stderr);
         atomic_store(&s->force_idr, true);
     }
 
@@ -120,6 +133,8 @@ static void on_audio_packet(const uint8_t *opus_data, size_t opus_len,
 static void on_rtc_connected(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || atomic_load(&s->tearing_down)) return;
+    fprintf(stderr, "[session %s] WebRTC connected\n", s->id);
+    fflush(stderr);
     atomic_store(&s->connected, true);
     atomic_store(&s->disconnected_ms, 0);
     atomic_store(&s->force_idr, true);
@@ -141,6 +156,9 @@ static void on_rtc_connected(void *userdata) {
 static void on_rtc_disconnected(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
+    fprintf(stderr, "[session %s] WebRTC disconnected (frames=%llu)\n",
+            s->id, (unsigned long long)atomic_load(&s->frames_encoded));
+    fflush(stderr);
     atomic_store(&s->connected, false);
     atomic_store(&s->disconnected_ms, tr_host_now_ms());
     pthread_mutex_lock(&s->media_mu);
@@ -160,8 +178,13 @@ static void on_rtc_disconnected(void *userdata) {
 
 static void on_rtc_request_keyframe(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
-    if (!s) return;
+    if (!s || atomic_load(&s->tearing_down)) return;
     atomic_store(&s->force_idr, true);
+    pthread_mutex_lock(&s->media_mu);
+    if (!atomic_load(&s->tearing_down) && s->cap) {
+        tr_capture_request_settle(s->cap);
+    }
+    pthread_mutex_unlock(&s->media_mu);
 }
 
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
@@ -189,7 +212,10 @@ static void on_rtc_datachannel_open(void *userdata, const char *label) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s || !s->rtc || !label) return;
     if (strcmp(label, "input") == 0) {
-        const char *msg = "{\"type\":\"cursor-embedded\",\"embedded\":false}";
+        bool embedded = s->cap && tr_capture_is_cursor_embedded(s->cap);
+        const char *msg = embedded
+            ? "{\"type\":\"cursor-embedded\",\"embedded\":true}"
+            : "{\"type\":\"cursor-embedded\",\"embedded\":false}";
         tailrtc_send_datachannel(s->rtc, msg, strlen(msg));
     }
 }
@@ -335,6 +361,11 @@ void tr_host_start_audio(tr_session_t *s) {
 
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
+    fprintf(stderr, "[session %s] teardown (frames=%llu%s%s)\n",
+            s->id, (unsigned long long)atomic_load(&s->frames_encoded),
+            s->last_error[0] ? ", err=" : "",
+            s->last_error[0] ? s->last_error : "");
+    fflush(stderr);
     atomic_store(&s->tearing_down, true);
     atomic_store(&s->connected, false);
     if (s->audio) {
